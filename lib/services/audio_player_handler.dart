@@ -26,8 +26,13 @@ class AudioPlayerHandler extends BaseAudioHandler {
       audioPipeline: AudioPipeline(androidAudioEffects: [_equalizerB]),
     );
     _init();
-    unawaited(_loadSettings().then((_) => _restoreSession(autoplay: false)));
+    sessionRestored =
+        _loadSettings().then((_) => _restoreSession(autoplay: false));
   }
+
+  /// Konczy sie, gdy ostatnia sesja jest juz wczytana (albo nie bylo czego
+  /// wczytac) — ekran glowny czeka na to, zeby otworzyc ostatni album.
+  late final Future<bool> sessionRestored;
 
   /// Equalizer sterowany z UI (nalezy do gracza A) oraz jego kopia dla gracza B.
   /// Ustawienia sa lustrzane — patrz [setEqualizerBandGain] / [_syncEqualizerTo].

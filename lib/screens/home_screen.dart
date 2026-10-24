@@ -42,8 +42,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (mounted) setState(() => _voiceAvailable = v);
     });
     // Komenda Asystenta moze czekac juz przy starcie (zimny start).
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _handlePendingVoiceCommand());
+    // Bez niej wracamy do albumu, ktory gral ostatnio.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!await _handlePendingVoiceCommand()) await _openLastAlbum();
+    });
+  }
+
+  /// Otwiera ekran albumu z ostatnio granym utworem, zeby po uruchomieniu
+  /// aplikacja nie zaczynala od strony glownej.
+  Future<void> _openLastAlbum() async {
+    final audio = Provider.of<AudioService>(context, listen: false);
+    await audio.handler.sessionRestored;
+    final album = audio.currentAlbum;
+    if (album == null || !mounted) return;
+    // Uzytkownik zdazyl juz gdzies przejsc — nie zabieraj mu ekranu.
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => AlbumDetailScreen(albumId: album.id)),
+    );
   }
 
   @override
@@ -53,17 +70,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   /// Odtwarza to, o co poprosil Asystent ("zagraj X w Kolekcja Muzyki").
-  Future<void> _handlePendingVoiceCommand() async {
+  /// Zwraca true, gdy czekala komenda.
+  Future<bool> _handlePendingVoiceCommand() async {
     final query = await VoiceService.consumePendingSearch();
-    if (query == null || !mounted) return;
+    if (query == null || !mounted) return false;
     final audio = Provider.of<AudioService>(context, listen: false);
     await audio.handler.playFromSearch(query);
-    if (!mounted) return;
+    if (!mounted) return true;
     if (audio.currentTrack == null && query.trim().isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(L.read(context).nothingFoundFor(query))),
       );
     }
+    return true;
   }
 
   /// Dyktowanie do pola wyszukiwania (systemowe, bez uprawnienia do mikrofonu).
