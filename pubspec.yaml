@@ -3,7 +3,7 @@ description: Zarządzaj swoją kolekcją muzyki - pełny odtwarzacz z dostępem 
 
 publish_to: 'none'
 
-version: 1.10.1+39
+version: 1.11.0+40
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -54,6 +54,8 @@ dependencies:
   provider: ^6.1.1
   shared_preferences: ^2.2.2
   intl: ^0.20.2
+  in_app_update: ^4.2.5
+  package_info_plus: ^9.0.1
 
 dev_dependencies:
   flutter_test:

@@ -15,6 +15,10 @@ import 'services/database_service.dart';
 import 'services/history_service.dart';
 import 'services/backup_service.dart';
 import 'screens/home_screen.dart';
+import 'changelog.dart';
+import 'update/update_prompt.dart';
+
+final _navigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -75,6 +79,30 @@ void main() async {
   runApp(MyApp(audioHandler: audioHandler, localeProvider: localeProvider));
 }
 
+/// Na szerokich ekranach (web/desktop) ogranicz aplikację do
+/// wycentrowanej kolumny o proporcjach telefonu.
+Widget _phoneFrame(BuildContext context, Widget? child) {
+  final width = MediaQuery.of(context).size.width;
+  if (width <= 600 || child == null) return child ?? const SizedBox();
+  return ColoredBox(
+    color: const Color(0xFF070710),
+    child: Center(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              size: Size(480, MediaQuery.of(context).size.height),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
 void applyAutoLabels(AudioPlayerHandler handler, L l) {
   handler
     ..randomAlbumLabel = l.randomTitle
@@ -110,6 +138,7 @@ class MyApp extends StatelessWidget {
         applyAutoLabels(audioHandler, localeProvider.l);
         return MaterialApp(
         title: 'Kolekcja Muzyki',
+        navigatorKey: _navigatorKey,
         debugShowCheckedModeBanner: false,
         locale: localeProvider.locale,
         supportedLocales: AppLang.values.map((l) => l.locale),
@@ -118,29 +147,23 @@ class MyApp extends StatelessWidget {
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
         ],
-        // Na szerokich ekranach (web/desktop) ogranicz aplikację do
-        // wycentrowanej kolumny o proporcjach telefonu.
-        builder: (context, child) {
-          final width = MediaQuery.of(context).size.width;
-          if (width <= 600 || child == null) return child ?? const SizedBox();
-          return ColoredBox(
-            color: const Color(0xFF070710),
-            child: Center(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(24),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 480),
-                  child: MediaQuery(
-                    data: MediaQuery.of(context).copyWith(
-                      size: Size(480, MediaQuery.of(context).size.height),
-                    ),
-                    child: child,
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
+        // Aktualizacje z Play + „Co nowego”; w środku ramka telefonu na szerokich ekranach.
+        builder: (context, child) => UpdatePrompt(
+          navigatorKey: _navigatorKey,
+          // „Co nowego w …” — w polskim z odmianą.
+          appName: localeProvider.lang == AppLang.pl
+              ? 'Kolekcji Muzyki'
+              : localeProvider.l.appTitle,
+          changelog: kChangelog,
+          lang: localeProvider.lang.code,
+          accent: const Color(0xFF4ade80),
+          onAccent: Colors.black,
+          prefsPrefix: 'kolekcja.update',
+          bottomOffset: 156,
+          // Dotychczasowy użytkownik = ma już albumy w kolekcji.
+          isExistingUser: (_) => Hive.box<Album>('albums').isNotEmpty,
+          child: _phoneFrame(context, child),
+        ),
         theme: ThemeData(
           useMaterial3: true,
           brightness: Brightness.dark,

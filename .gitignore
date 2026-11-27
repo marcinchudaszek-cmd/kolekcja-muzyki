@@ -46,3 +46,6 @@ app.*.map.json
 
 # Android build artifacts
 android/build/
+
+# Paczki do Google Play
+/release/
