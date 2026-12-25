@@ -313,6 +313,12 @@ class L {
   String get noSuggestions =>
       _t('Nie znaleziono propozycji', 'No suggestions found', 'Keine Vorschläge gefunden');
   String get chooseCover => _t('Wybierz okładkę', 'Choose cover', 'Cover wählen');
+  String get coverSearchLabel =>
+      _t('Szukaj okładki', 'Search for a cover', 'Cover suchen');
+  String get coverSearchHint => _t(
+      'Wpisz tytuł albo serię z rokiem lub numerem, np. 25 lat przebojów Trójki 1987',
+      'Type a title, or a series with its year or number, e.g. Bravo Hits 12',
+      'Titel oder Serie mit Jahr oder Nummer eingeben, z. B. Bravo Hits 12');
   String get coverChanged => _t('Okładka zmieniona!', 'Cover changed!', 'Cover geändert!');
   String get pasteCoverUrl =>
       _t('Wklej URL okładki', 'Paste cover URL', 'Cover-URL einfügen');

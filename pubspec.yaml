@@ -3,7 +3,7 @@ description: Zarządzaj swoją kolekcją muzyki - pełny odtwarzacz z dostępem 
 
 publish_to: 'none'
 
-version: 1.11.0+40
+version: 1.12.0+41
 
 environment:
   sdk: '>=3.0.0 <4.0.0'

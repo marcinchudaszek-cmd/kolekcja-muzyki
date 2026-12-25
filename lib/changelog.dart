@@ -3,6 +3,23 @@ import 'update/update_prompt.dart';
 /// Lista nowości w okienku „Co nowego” po aktualizacji.
 /// Przy każdym wydaniu dopisz wpis NA POCZĄTKU (wersja = kAppVersion / `version:` z pubspec.yaml).
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(version: '1.12.0', items: {
+    'pl': [
+      'Okładki składanek i serii płytowych, np. „25 lat Listy Przebojów Trójki” — każda płyta dostaje własną',
+      'Nowe źródło okładek: MusicBrainz, także dla starszych polskich wydań',
+      'Pole wyszukiwania w propozycjach okładek — wpisz własną nazwę',
+    ],
+    'en': [
+      'Covers for compilations and CD series — every volume gets its own',
+      'New cover source: MusicBrainz, including older releases',
+      'Search field in cover suggestions — type any title you like',
+    ],
+    'de': [
+      'Cover für Sampler und CD-Reihen — jede Ausgabe bekommt ihr eigenes',
+      'Neue Cover-Quelle: MusicBrainz, auch für ältere Veröffentlichungen',
+      'Suchfeld in den Cover-Vorschlägen — eigenen Titel eingeben',
+    ],
+  }),
   ChangelogEntry(version: '1.11.0', items: {
     'pl': [
       'Powiadomienie o nowej wersji — aktualizację pobierzesz prosto z aplikacji',

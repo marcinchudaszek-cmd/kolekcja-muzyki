@@ -8,6 +8,7 @@ import '../models/album.dart';
 import '../services/database_service.dart';
 import '../services/audio_service.dart';
 import '../services/cover_service.dart';
+import '../widgets/cover_suggestions_sheet.dart';
 import 'player_screen.dart';
 import 'edit_album_screen.dart';
 
@@ -639,169 +640,31 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
   void _showCoverSuggestions(BuildContext context, DatabaseService db, Album album) async {
     final scaffoldMessenger = ScaffoldMessenger.of(context);
-    final navigator = Navigator.of(context);
-    final theme = Theme.of(context);
     final l = L.read(context);
 
-    showDialog(
+    final url = await showModalBottomSheet<String>(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) => Center(
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const CircularProgressIndicator(),
-                const SizedBox(height: 16),
-                Text(l.loadingSuggestions),
-              ],
-            ),
-          ),
-        ),
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => CoverSuggestionsSheet(
+        initialQuery: album.title,
+        loadInitial: () => CoverService.fetchSuggestions(
+            album.artist, album.title,
+            trackCount: album.tracks.isEmpty ? null : album.tracks.length),
       ),
     );
+    if (url == null) return;
 
-    try {
-      final suggestions = await CoverService.fetchSuggestions(
-          album.artist, album.title,
-          trackCount: album.tracks.isEmpty ? null : album.tracks.length);
-      
-      if (!mounted) return;
-      navigator.pop();
-      
-      if (suggestions.isEmpty) {
-        scaffoldMessenger.showSnackBar(
-          SnackBar(content: Text(l.noSuggestions)),
-        );
-        return;
-      }
-
-      if (!mounted) return;
-      
-      showModalBottomSheet(
-        context: context,
-        backgroundColor: theme.colorScheme.surface,
-        isScrollControlled: true,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        builder: (sheetContext) => DraggableScrollableSheet(
-          initialChildSize: 0.7,
-          minChildSize: 0.5,
-          maxChildSize: 0.95,
-          expand: false,
-          builder: (_, scrollController) => Column(
-            children: [
-              Container(
-                margin: const EdgeInsets.symmetric(vertical: 12),
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: Colors.grey[600],
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  l.chooseCover,
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-              ),
-              Expanded(
-                child: GridView.builder(
-                  controller: scrollController,
-                  padding: const EdgeInsets.all(16),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    childAspectRatio: 0.8,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                  ),
-                  itemCount: suggestions.length,
-                  itemBuilder: (gridContext, index) {
-                    final suggestion = suggestions[index];
-                    return GestureDetector(
-                      onTap: () {
-                        db.updateCover(album.id, suggestion.url);
-                        // Wybor uzytkownika — przeglad okladek go nie ruszy.
-                        CoverService.markManual(album.id, true);
-                        Navigator.pop(sheetContext);
-                        scaffoldMessenger.showSnackBar(
-                          SnackBar(
-                            content: Text(l.coverChanged),
-                            backgroundColor: Colors.green,
-                          ),
-                        );
-                        setState(() {});
-                      },
-                      child: Card(
-                        clipBehavior: Clip.antiAlias,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: Image.network(
-                                suggestion.url,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => const Center(
-                                  child: Icon(Icons.broken_image, size: 48),
-                                ),
-                              ),
-                            ),
-                            Padding(
-                              padding: const EdgeInsets.all(8),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    suggestion.album,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  Text(
-                                    suggestion.artist,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.grey[400],
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  Text(
-                                    suggestion.source,
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: theme.colorScheme.primary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      navigator.pop();
-      scaffoldMessenger.showSnackBar(
-        SnackBar(content: Text(l.errorGeneric(e)), backgroundColor: Colors.red),
-      );
-    }
+    db.updateCover(album.id, url);
+    // Wybor uzytkownika — przeglad okladek go nie ruszy.
+    CoverService.markManual(album.id, true);
+    scaffoldMessenger.showSnackBar(
+      SnackBar(content: Text(l.coverChanged), backgroundColor: Colors.green),
+    );
+    if (mounted) setState(() {});
   }
 
   void _enterCoverUrl(BuildContext context, DatabaseService db, Album album) {

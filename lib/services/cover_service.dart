@@ -4,8 +4,13 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../app_version.dart';
+import 'cover_series.dart';
 
-/// Wyszukiwanie i weryfikacja okladek (Deezer, iTunes jako zapas).
+/// Wyszukiwanie i weryfikacja okladek (Deezer, MusicBrainz, iTunes).
+///
+/// MusicBrainz + Cover Art Archive znaja stare skladanki i serie plytowe,
+/// ktorych nie ma w serwisach streamingowych.
 ///
 /// Kazdy kandydat dostaje ocene dopasowania wykonawcy i tytulu. Okladka jest
 /// przyjmowana automatycznie tylko przy pewnym dopasowaniu — wczesniej brany
@@ -64,6 +69,33 @@ class CoverService {
     }
   }
 
+  /// MusicBrainz: najwyzej 1 zapytanie na sekunde i obowiazkowy User-Agent.
+  static const _mbGap = Duration(milliseconds: 1100);
+  static DateTime _lastMb = DateTime.fromMillisecondsSinceEpoch(0);
+  static const _headers = {
+    if (!kIsWeb) 'User-Agent': 'KolekcjaMuzyki/$kAppVersion (https://beagleapps.pl)',
+  };
+
+  static Future<http.Response?> _getMusicBrainz(String query, int limit) async {
+    final uri = Uri.https('musicbrainz.org', '/ws/2/release/',
+        {'query': query, 'fmt': 'json', 'limit': '$limit'});
+    // Przeciazony serwer czesto odpowiada 503 — ponow po chwili.
+    for (var attempt = 0; attempt < 4; attempt++) {
+      final since = DateTime.now().difference(_lastMb);
+      final gap = _mbGap * (attempt + 1);
+      if (since < gap) await Future<void>.delayed(gap - since);
+      _lastMb = DateTime.now();
+      try {
+        final res = await http.get(uri, headers: _headers).timeout(_timeout);
+        if (res.statusCode != 503 && res.statusCode != 429) return res;
+      } catch (e) {
+        debugPrint('MusicBrainz request error: $e');
+        return null;
+      }
+    }
+    return null;
+  }
+
   /// Normalizuje pare (artysta, album). Gdy artysta to marker skladanki,
   /// a tytul ma format "Artysta - Album", rozbija tytul na wlasciwe czesci.
   static ({String artist, String album}) normalize(String artist, String album) {
@@ -93,22 +125,7 @@ class CoverService {
 
   // ----- Porownywanie nazw -----
 
-  static const _diacritics = <String, String>{
-    'ą': 'a', 'ć': 'c', 'ę': 'e', 'ł': 'l', 'ń': 'n', 'ó': 'o',
-    'ś': 's', 'ź': 'z', 'ż': 'z',
-    'ä': 'a', 'ö': 'o', 'ü': 'u', 'ß': 'ss',
-    'á': 'a', 'é': 'e', 'í': 'i', 'ú': 'u', 'à': 'a', 'è': 'e',
-    'ì': 'i', 'ò': 'o', 'ù': 'u', 'â': 'a', 'ê': 'e', 'î': 'i',
-    'ô': 'o', 'û': 'u', 'ç': 'c', 'ñ': 'n', 'ø': 'o', 'å': 'a',
-  };
-
-  static String _fold(String s) {
-    final buf = StringBuffer();
-    for (final ch in s.toLowerCase().split('')) {
-      buf.write(_diacritics[ch] ?? ch);
-    }
-    return buf.toString();
-  }
+  static String _fold(String s) => foldText(s);
 
   /// Tytul albumu bez dopiskow wydania, numerow plyt i roku z nazwy folderu.
   static String _cleanAlbumName(String album) {
@@ -167,6 +184,24 @@ class CoverService {
         : _similarity(_cleanArtist(artist), candArtist);
     c.titleScore = _similarity(_cleanAlbumName(album), _cleanAlbumName(c.album));
 
+    // Czesci serii: "vol. 3" i "vol. 4" maja rozne okladki.
+    final wanted = SeriesTitle.parse(album);
+    c.series = SeriesTitle.parse(c.album);
+    if (compilation) {
+      c.part = wanted.compare(c.series);
+      if (wanted.hasPart || c.series.hasPart) {
+        c.titleScore = _similarity(wanted.base, c.series.base);
+      }
+    } else if (wanted.number != null &&
+        c.series.number != null &&
+        !wanted.isDisc &&
+        !c.series.isDisc &&
+        wanted.number != c.series.number) {
+      // Zwykly album: rok w nazwie to zwykle rok wydania, wiec licza sie
+      // tylko numery.
+      c.part = PartMatch.different;
+    }
+
     var bonus = 0.0;
     final n = c.trackCount;
     if (trackCount != null && trackCount > 0 && n != null && n > 0) {
@@ -181,18 +216,51 @@ class CoverService {
     }
     // Remis "Granda" vs "Granda (Rework)" — wygrywa identyczny tytul.
     if (_fold(c.album).trim() == _fold(album).trim()) bonus += 0.02;
-    c.score = 0.45 * c.artistScore + 0.55 * c.titleScore + bonus;
+    c.baseScore = 0.45 * c.artistScore + 0.55 * c.titleScore + bonus;
     return c;
   }
 
-  /// Pewne dopasowanie: zgodny wykonawca I tytul. Dla skladanek (brak
-  /// wykonawcy) wymagany prawie identyczny tytul.
-  static bool _isConfident(_Candidate c, String artist) {
-    if (_isUnknownArtist(artist)) return false;
-    if (_isCompilationArtist(artist)) {
-      return c.titleScore >= 0.95 && c.artistScore >= 1.0;
+  /// Seria oznaczona latami, a w kolekcji numer plyty ("CD 6") — znajdz rok.
+  static void _resolveSeriesYear(Iterable<_Candidate> cands, String album) {
+    final wanted = SeriesTitle.parse(album);
+    final series = [
+      for (final c in cands)
+        if (c.series.year != null && wanted.sameSeries(c.series)) c,
+    ];
+    final hit = wanted.yearForNumber(series.map((c) => c.series.year!));
+    if (hit == null) return;
+    for (final c in series) {
+      if (c.series.year != hit.year) {
+        c.part = PartMatch.different;
+      } else if (hit.certain) {
+        c.part = PartMatch.same;
+      } else {
+        c.likelyPart = true;
+      }
     }
-    return c.artistScore >= 0.7 && c.titleScore >= 0.6;
+  }
+
+  /// Pewne dopasowanie: zgodny wykonawca I tytul. Dla skladanek (brak
+  /// wykonawcy) wymagany prawie identyczny tytul i ta sama czesc serii.
+  static bool _isConfident(_Candidate c, String artist, String album) {
+    if (c.part == PartMatch.different) return false;
+    if (!_isCompilationArtist(artist)) {
+      return c.artistScore >= 0.7 && c.titleScore >= 0.6;
+    }
+    if (c.artistScore < 1.0) return false;
+    final wanted = SeriesTitle.parse(album);
+    if (c.part == PartMatch.same &&
+        wanted.isDistinctive &&
+        wanted.sameSeries(c.series)) {
+      return true;
+    }
+    if (_isUnknownArtist(artist)) return false;
+    // Numer czesci tylko po jednej stronie — nie wiadomo, ktora to plyta.
+    if (c.part == PartMatch.unknown &&
+        (c.series.hasPart || (wanted.number != null && !wanted.isDisc))) {
+      return false;
+    }
+    return c.titleScore >= 0.95;
   }
 
   /// Klucz okladki niezalezny od rozmiaru obrazka, zeby porownac URL
@@ -202,6 +270,9 @@ class CoverService {
     if (deezer != null) return 'dz:${deezer.group(1)!.toLowerCase()}';
     final apple = RegExp(r'mzstatic\.com/image/thumb/(.+)/[^/]+$').firstMatch(url);
     if (apple != null) return 'it:${apple.group(1)}';
+    final caa = RegExp(r'coverartarchive\.org/release-group/([0-9a-f-]+)/')
+        .firstMatch(url);
+    if (caa != null) return 'mb:${caa.group(1)}';
     return url;
   }
 
@@ -261,13 +332,76 @@ class CoverService {
     }
   }
 
-  /// Kandydaci posortowani od najlepszego. iTunes odpytywany tylko, gdy
-  /// Deezer nie dal pewnego trafienia (lub gdy [alwaysItunes]).
+  static Future<List<_Candidate>> _musicBrainzSearch(
+      String title, String? artist) async {
+    // Tylko slowa po oczyszczeniu — bez znakow specjalnych skladni Lucene.
+    final words = title.split(' ').where((w) => w.isNotEmpty).toList();
+    if (words.isEmpty) return const [];
+    final by = artist == null || artist.isEmpty
+        ? ''
+        : ' AND artist:(${artist.split(' ').join(' AND ')})';
+
+    Future<List<_Candidate>> run(String query, int limit) async {
+      final res = await _getMusicBrainz(query, limit);
+      if (res == null || res.statusCode != 200) return const [];
+      try {
+        // Bez charsetu w naglowku res.body psuje polskie znaki.
+        final results = json.decode(utf8.decode(res.bodyBytes))['releases'];
+        if (results is! List) return const [];
+        return [
+          for (final item in results)
+            if (item is Map && item['release-group']?['id'] != null)
+              _Candidate(
+                url: 'https://coverartarchive.org/release-group/'
+                    '${item['release-group']['id']}/front-500',
+                artist: [
+                  for (final a in (item['artist-credit'] as List? ?? const []))
+                    '${a['name'] ?? ''}${a['joinphrase'] ?? ''}',
+                ].join(),
+                album: item['title']?.toString() ?? '',
+                source: 'MusicBrainz',
+                trackCount: (item['track-count'] as num?)?.toInt(),
+              ),
+        ];
+      } catch (_) {
+        return const [];
+      }
+    }
+
+    final exact = await run('release:(${words.join(' AND ')})$by', 100);
+    if (exact.isNotEmpty || by.isNotEmpty || words.length < 3) return exact;
+    // Inna odmiana slowa ("lista" / "listy") — wystarczy czesc slow.
+    return run('release:(${words.join(' ')})', 50);
+  }
+
+  /// MusicBrainz nie mowi w wynikach, czy wydanie ma okladke. Null, gdy nie
+  /// udalo sie sprawdzic (siec, przeciazony serwer).
+  static Future<bool?> _coverExists(_Candidate c) async {
+    if (c.source != 'MusicBrainz') return true;
+    // Samo przekierowanie znaczy "jest" — bez czekania na wolne archive.org.
+    final request = http.Request('HEAD', Uri.parse(c.url))
+      ..followRedirects = kIsWeb
+      ..headers.addAll(_headers);
+    final client = http.Client();
+    try {
+      final res = await client.send(request).timeout(_timeout);
+      if (res.statusCode < 400) return true;
+      return res.statusCode == 404 ? false : null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Kandydaci posortowani od najlepszego. Kolejne serwisy sa odpytywane
+  /// tylko, gdy poprzednie nie daly pewnego trafienia (lub gdy [all]).
   static Future<List<_Candidate>> _candidates(
     String rawArtist,
     String rawAlbum, {
     int? trackCount,
-    bool alwaysItunes = false,
+    bool all = false,
+    bool withMusicBrainz = false,
   }) async {
     final n = normalize(rawArtist, rawAlbum);
     final artist = n.artist;
@@ -287,7 +421,7 @@ class CoverService {
     }
 
     bool hasConfident() =>
-        found.values.any((c) => _isConfident(c, artist));
+        found.values.any((c) => _isConfident(c, artist, album));
 
     if (!compilation) {
       // Wyszukiwanie zaawansowane Deezera: pola wykonawcy i albumu osobno.
@@ -299,13 +433,42 @@ class CoverService {
       addAll(await _deezerSearch(cleanAlbum));
     }
 
-    if (alwaysItunes || !hasConfident()) {
+    Future<void> musicBrainz() async {
+      if (!all && !withMusicBrainz && hasConfident()) return;
+      addAll(compilation
+          ? await _musicBrainzSearch(SeriesTitle.parse(album).base, null)
+          : await _musicBrainzSearch(cleanAlbum, _cleanArtist(artist)));
+      if (compilation) _resolveSeriesYear(found.values, album);
+      // Pewne trafienie bez okladki nie moze zatrzymac dalszego szukania.
+      for (final c in found.values.toList()) {
+        if (_isConfident(c, artist, album) &&
+            await _coverExists(c) != true) {
+          found.remove(coverKey(c.url));
+        }
+      }
+    }
+
+    Future<void> itunes() async {
+      if (!all && hasConfident()) return;
       addAll(await _itunesSearch(
           compilation ? cleanAlbum : '${_cleanArtist(artist)} $cleanAlbum'));
     }
 
+    // Skladanki czesciej zna MusicBrainz, reszte — iTunes.
+    if (compilation) {
+      await musicBrainz();
+      await itunes();
+    } else {
+      await itunes();
+      await musicBrainz();
+    }
+
     final list = found.values.toList()
-      ..sort((a, b) => b.score.compareTo(a.score));
+      ..sort((a, b) {
+        final byScore = b.score.compareTo(a.score);
+        // Rowne oceny (cala seria) — po kolei wedlug tytulu.
+        return byScore != 0 ? byScore : a.album.compareTo(b.album);
+      });
     return list;
   }
 
@@ -317,9 +480,9 @@ class CoverService {
       {int? trackCount}) async {
     try {
       final cands = await _candidates(artist, album, trackCount: trackCount);
-      final artistN = normalize(artist, album).artist;
+      final n = normalize(artist, album);
       for (final c in cands) {
-        if (_isConfident(c, artistN)) return c.url;
+        if (_isConfident(c, n.artist, n.album)) return c.url;
       }
     } catch (e) {
       debugPrint('fetchCover error: $e');
@@ -334,17 +497,24 @@ class CoverService {
     String? currentUrl,
     int? trackCount,
   }) async {
-    final cands = await _candidates(artist, album, trackCount: trackCount);
-    final artistN = normalize(artist, album).artist;
-    final confident = cands.where((c) => _isConfident(c, artistN)).toList();
     final hasCurrent = currentUrl != null && currentUrl.isNotEmpty;
+    final cands = await _candidates(artist, album,
+        trackCount: trackCount,
+        withMusicBrainz:
+            hasCurrent && coverKey(currentUrl).startsWith('mb:'));
+    final n = normalize(artist, album);
+    final confident =
+        cands.where((c) => _isConfident(c, n.artist, n.album)).toList();
 
     if (hasCurrent) {
       final key = coverKey(currentUrl);
       // Obecna okladka jest wsrod dobrze pasujacych kandydatow — w porzadku
       // (prog nizszy niz "pewny", zeby nie podmieniac np. wersji deluxe).
       final matchesCurrent = cands.any((c) =>
-          coverKey(c.url) == key && c.titleScore >= 0.5 && c.artistScore >= 0.6);
+          coverKey(c.url) == key &&
+          c.part != PartMatch.different &&
+          c.titleScore >= 0.5 &&
+          c.artistScore >= 0.6);
       if (matchesCurrent) return const CoverCheck(CoverVerdict.ok);
     }
 
@@ -373,10 +543,22 @@ class CoverService {
 
     try {
       final cands = await _candidates(rawArtist, rawAlbum,
-          trackCount: trackCount, alwaysItunes: true);
+          trackCount: trackCount, all: true);
       final seen = <String>{};
-      for (final c in cands.take(10)) {
-        if (!seen.add(coverKey(c.url))) continue;
+      // Seria: pokaz wszystkie jej plyty, zeby bylo z czego wybrac.
+      final wanted = SeriesTitle.parse(n.album);
+      final inSeries = cands
+          .where((c) => c.series.hasPart && wanted.sameSeries(c.series))
+          .length;
+      final shown = cands.take(inSeries.clamp(10, 40)).toList();
+      final exists = <bool?>[];
+      for (var i = 0; i < shown.length; i += 8) {
+        exists.addAll(await Future.wait(
+            shown.sublist(i, min(i + 8, shown.length)).map(_coverExists)));
+      }
+      for (var i = 0; i < shown.length; i++) {
+        final c = shown[i];
+        if (exists[i] == false || !seen.add(coverKey(c.url))) continue;
         suggestions.add(CoverSuggestion(
           url: c.url,
           artist: c.artist,
@@ -407,6 +589,15 @@ class CoverService {
       debugPrint('fetchSuggestions error: $e');
     }
     return suggestions;
+  }
+
+  /// Propozycje dla frazy wpisanej recznie: "Wykonawca - Album" albo sam
+  /// tytul, np. nazwa serii z rokiem.
+  static Future<List<CoverSuggestion>> searchByPhrase(String phrase) {
+    final i = phrase.indexOf(' - ');
+    return i > 0
+        ? fetchSuggestions(phrase.substring(0, i), phrase.substring(i + 3))
+        : fetchSuggestions('', phrase);
   }
 
   static Future<int?> _findArtistId(String artist) async {
@@ -492,7 +683,22 @@ class _Candidate {
   final int? trackCount;
   double artistScore = 0;
   double titleScore = 0;
-  double score = 0;
+  double baseScore = 0;
+  SeriesTitle series = const SeriesTitle('');
+  PartMatch part = PartMatch.unknown;
+
+  /// Prawdopodobnie ta plyta serii, ale bez pewnosci — tylko propozycja.
+  bool likelyPart = false;
+
+  double get score =>
+      baseScore +
+      (part == PartMatch.same
+          ? 0.3
+          : likelyPart
+              ? 0.2
+              : part == PartMatch.different
+                  ? -0.2
+                  : 0);
 }
 
 enum CoverVerdict {
