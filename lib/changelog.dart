@@ -3,6 +3,23 @@ import 'update/update_prompt.dart';
 /// Lista nowości w okienku „Co nowego” po aktualizacji.
 /// Przy każdym wydaniu dopisz wpis NA POCZĄTKU (wersja = kAppVersion / `version:` z pubspec.yaml).
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(version: '1.12.1', items: {
+    'pl': [
+      'Okładki serii działają także wtedy, gdy nazwa serii jest wpisana jako wykonawca',
+      'Brakujący rok płyty aplikacja odczytuje z nazwy folderu, a literówki w tytule już nie przeszkadzają',
+      'Gdy okładki nie ma, od razu możesz otworzyć propozycje',
+    ],
+    'en': [
+      'Series covers now work when the series name is entered as the artist',
+      'A missing year is read from the folder name, and typos in titles are tolerated',
+      'When no cover is found, you can open suggestions right away',
+    ],
+    'de': [
+      'Reihen-Cover funktionieren auch, wenn der Reihenname als Interpret eingetragen ist',
+      'Ein fehlendes Jahr wird aus dem Ordnernamen gelesen, Tippfehler im Titel stören nicht mehr',
+      'Wird kein Cover gefunden, lassen sich die Vorschläge direkt öffnen',
+    ],
+  }),
   ChangelogEntry(version: '1.12.0', items: {
     'pl': [
       'Okładki składanek i serii płytowych, np. „25 lat Listy Przebojów Trójki” — każda płyta dostaje własną',

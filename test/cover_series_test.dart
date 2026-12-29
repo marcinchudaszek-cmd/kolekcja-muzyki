@@ -56,4 +56,41 @@ void main() {
     expect(y('Lista przebojów 4', [1982, 1983, 1984, 1986, 1987]), null);
     expect(y('25 lat przebojów trójki 26', years), null);
   });
+
+  test('nazwa serii wpisana jako wykonawca', () {
+    bool s(String a, String b) => SeriesTitle.artistIsSeries(a, b);
+    expect(s('25 lat listy przebojow Trojki',
+        '25 lat listy przebojow Trojki - 1990'), true);
+    expect(s('25 Lat Listy Przebojow Trojk', '25 Lat Listy Przebojow Trojki'),
+        true);
+    expect(s('25.Lat.Listy.Przebojow.Trojki',
+        '25.Lat.Listy.Przebojow.Trojki-1998'), true);
+    expect(p('25.Lat.Listy.Przebojow.Trojki-1998').year, 1998);
+    expect(p('25.Lat.Listy.Przebojow.Trojki-1998').number, null);
+    expect(s('A - HA', '25 Lat Listy Przebow Trojki'), false);
+    expect(s('30 Seconds to Mars', '30 Seconds to Mars'), false);
+    expect(s('Red Hot Chili Peppers', 'Red Hot Chili Peppers'), false);
+    expect(s('Maanam', 'Maanam'), false);
+  });
+
+  test('literowki w nazwie serii', () {
+    expect(p('25 Lat Listy Przebow Trojki').sameSeries(mb), true);
+    expect(p('30 Lat Listy Przebow Trojki').sameSeries(mb), false);
+  });
+
+  test('rok z nazwy folderu', () {
+    const root = '/storage/6535-6231/mp3/';
+    const f90 = '${root}25.Lat.Listy.Przebojow.Trojki-1990.by.Qbik.(OSiOLEK.com)/';
+    const f89 = '${f90}25.Lat.Listy.Przebojow.Trojki-1989.by.Qbik.(OSiOLEK.com)/'
+        '25 Lat Listy Przebojow Trojki/';
+    const f00 = '${root}25.Lat.Listy.Przebojow.Trojki-2000.by.Qbik.(OSiOLEK.com)/'
+        '25.Lat.Listy.Przebojów.Trójki-2000.by.Qbik.www!OSIOLEK!com/';
+    final t = p('25 Lat Listy Przebow Trojki');
+    expect(t.yearFromPaths(['${f89}01.mp3', '${f89}02.mp3']), 1989);
+    expect(t.yearFromPaths(['${f00}01.mp3']), 2000);
+    // Zlepione plyty albo plik bez podpowiedzi — nie zgaduj.
+    expect(t.yearFromPaths(['${f89}01.mp3', '${f00}01.mp3']), null);
+    expect(t.yearFromPaths(['${f89}01.mp3', '${root}x.mp3']), null);
+    expect(t.yearFromPaths([]), null);
+  });
 }

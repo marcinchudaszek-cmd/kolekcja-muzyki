@@ -76,7 +76,12 @@ class CoverService {
     if (!kIsWeb) 'User-Agent': 'KolekcjaMuzyki/$kAppVersion (https://beagleapps.pl)',
   };
 
+  /// Odpowiedzi MusicBrainz: kazda plyta serii pyta o to samo.
+  static final _mbCache = <String, http.Response>{};
+
   static Future<http.Response?> _getMusicBrainz(String query, int limit) async {
+    final cached = _mbCache['$limit $query'];
+    if (cached != null) return cached;
     final uri = Uri.https('musicbrainz.org', '/ws/2/release/',
         {'query': query, 'fmt': 'json', 'limit': '$limit'});
     // Przeciazony serwer czesto odpowiada 503 — ponow po chwili.
@@ -87,6 +92,10 @@ class CoverService {
       _lastMb = DateTime.now();
       try {
         final res = await http.get(uri, headers: _headers).timeout(_timeout);
+        if (res.statusCode == 200) {
+          if (_mbCache.length >= 30) _mbCache.remove(_mbCache.keys.first);
+          _mbCache['$limit $query'] = res;
+        }
         if (res.statusCode != 503 && res.statusCode != 429) return res;
       } catch (e) {
         debugPrint('MusicBrainz request error: $e');
@@ -102,12 +111,58 @@ class CoverService {
     var a = artist.trim();
     var b = album.trim();
 
-    if (_compilationMarkers.contains(a.toLowerCase()) && b.contains(' - ')) {
+    // Nazwa skladanki wpisana takze jako wykonawca.
+    if (SeriesTitle.artistIsSeries(a, b)) return (artist: '', album: b);
+
+    // "Seria - 1999" to nie "Wykonawca - Album".
+    if (_compilationMarkers.contains(a.toLowerCase()) &&
+        b.contains(' - ') &&
+        !b.split(' - ').any(_onlyNumber.hasMatch)) {
       final parts = b.split(' - ');
       a = parts[0].trim();
       b = parts.sublist(1).join(' - ').trim();
     }
     return (artist: a, album: b);
+  }
+
+  static final _onlyNumber = RegExp(r'^\W*\d{1,4}\W*$');
+
+  /// Wyszukiwanie dla albumu z kolekcji. Skladanki bez roku w tytule
+  /// dostaja go z pola roku albo z nazwy folderu, a gdy wykonawca jest
+  /// przypadkowy (z jednego utworu), seria jest szukana bez niego.
+  static Future<({String artist, String album, List<_Candidate> cands})>
+      _searchAlbum(
+    String rawArtist,
+    String rawAlbum, {
+    int? trackCount,
+    int? year,
+    Iterable<String> paths = const [],
+    bool all = false,
+    bool withMusicBrainz = false,
+  }) async {
+    final n = normalize(rawArtist, rawAlbum);
+    var album = n.album;
+    final title = SeriesTitle.parse(album);
+    final compilation = _isCompilationArtist(n.artist);
+    if (!title.hasPart &&
+        title.isDistinctive &&
+        (compilation || title.looksLikeSeries)) {
+      final y = title.yearFromPaths(paths) ?? year;
+      if (y != null) album = '$album $y';
+    }
+    Future<List<_Candidate>> run(String artist) => _candidates(artist, album,
+        trackCount: trackCount, all: all, withMusicBrainz: withMusicBrainz);
+
+    final cands = await run(n.artist);
+    if (!compilation &&
+        title.looksLikeSeries &&
+        !cands.any((c) => _isConfident(c, n.artist, album))) {
+      final series = await run('');
+      if (series.any((c) => c.series.hasPart && title.sameSeries(c.series))) {
+        return (artist: '', album: album, cands: series);
+      }
+    }
+    return (artist: n.artist, album: album, cands: cands);
   }
 
   /// "Nieznany artysta" — z samego tytulu (czesto ogolnego, np. "Moje
@@ -477,11 +532,11 @@ class CoverService {
   /// Okladka tylko przy pewnym dopasowaniu; null, gdy nic pewnego.
   /// [trackCount] (liczba utworow w albumie) pomaga odroznic wydania.
   static Future<String?> fetchCover(String artist, String album,
-      {int? trackCount}) async {
+      {int? trackCount, int? year, Iterable<String> paths = const []}) async {
     try {
-      final cands = await _candidates(artist, album, trackCount: trackCount);
-      final n = normalize(artist, album);
-      for (final c in cands) {
+      final n = await _searchAlbum(artist, album,
+          trackCount: trackCount, year: year, paths: paths);
+      for (final c in n.cands) {
         if (_isConfident(c, n.artist, n.album)) return c.url;
       }
     } catch (e) {
@@ -496,13 +551,17 @@ class CoverService {
     String album, {
     String? currentUrl,
     int? trackCount,
+    int? year,
+    Iterable<String> paths = const [],
   }) async {
     final hasCurrent = currentUrl != null && currentUrl.isNotEmpty;
-    final cands = await _candidates(artist, album,
+    final n = await _searchAlbum(artist, album,
         trackCount: trackCount,
+        year: year,
+        paths: paths,
         withMusicBrainz:
             hasCurrent && coverKey(currentUrl).startsWith('mb:'));
-    final n = normalize(artist, album);
+    final cands = n.cands;
     final confident =
         cands.where((c) => _isConfident(c, n.artist, n.album)).toList();
 
@@ -535,15 +594,18 @@ class CoverService {
   /// Propozycje do recznego wyboru — najlepiej pasujace na poczatku, potem
   /// reszta dyskografii wykonawcy.
   static Future<List<CoverSuggestion>> fetchSuggestions(
-      String rawArtist, String rawAlbum, {int? trackCount}) async {
+      String rawArtist, String rawAlbum,
+      {int? trackCount, int? year, Iterable<String> paths = const []}) async {
     final suggestions = <CoverSuggestion>[];
-    final n = normalize(rawArtist, rawAlbum);
-    final artist = n.artist;
-    if (artist.isEmpty && n.album.isEmpty) return suggestions;
+    if (rawArtist.trim().isEmpty && rawAlbum.trim().isEmpty) {
+      return suggestions;
+    }
 
     try {
-      final cands = await _candidates(rawArtist, rawAlbum,
-          trackCount: trackCount, all: true);
+      final n = await _searchAlbum(rawArtist, rawAlbum,
+          trackCount: trackCount, year: year, paths: paths, all: true);
+      final artist = n.artist;
+      final cands = n.cands;
       final seen = <String>{};
       // Seria: pokaz wszystkie jej plyty, zeby bylo z czego wybrac.
       final wanted = SeriesTitle.parse(n.album);
@@ -595,7 +657,8 @@ class CoverService {
   /// tytul, np. nazwa serii z rokiem.
   static Future<List<CoverSuggestion>> searchByPhrase(String phrase) {
     final i = phrase.indexOf(' - ');
-    return i > 0
+    final series = phrase.split(' - ').any(_onlyNumber.hasMatch);
+    return i > 0 && !series
         ? fetchSuggestions(phrase.substring(0, i), phrase.substring(i + 3))
         : fetchSuggestions('', phrase);
   }

@@ -67,6 +67,12 @@ class Album extends HiveObject {
   // Pobierz okladke (lokalna lub z sieci)
   String? get cover => coverPath ?? coverUrl;
 
+  /// Sciezki plikow utworow — nazwa folderu podpowiada, ktora to plyta.
+  List<String> get filePaths => [
+        for (final t in tracks)
+          if (t.hasFile) t.filePath!,
+      ];
+
   // Calkowity czas trwania albumu
   Duration get totalDuration {
     int totalSeconds = 0;

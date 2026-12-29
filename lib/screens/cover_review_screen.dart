@@ -73,6 +73,8 @@ class _CoverReviewScreenState extends State<CoverReviewScreen> {
           album.artist,
           album.title,
           currentUrl: album.coverUrl,
+          year: album.year,
+          paths: album.filePaths,
           trackCount: album.tracks.isEmpty ? null : album.tracks.length,
         );
         if (!mounted) return;

@@ -321,6 +321,7 @@ class _ScanFolderScreenState extends State<ScanFolderScreen> {
           String? coverUrl;
           try {
             coverUrl = await CoverService.fetchCover(artist, title,
+                paths: [for (final t in tracks) t.filePath!],
                 trackCount: tracks.length);
           } catch (_) {}
 

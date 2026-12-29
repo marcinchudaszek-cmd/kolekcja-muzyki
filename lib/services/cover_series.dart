@@ -3,6 +3,8 @@
 /// sa rozdzielane, zeby kazda plyta dostala wlasna okladke.
 library;
 
+import 'dart:math';
+
 const _diacritics = <String, String>{
   'ą': 'a', 'ć': 'c', 'ę': 'e', 'ł': 'l', 'ń': 'n', 'ó': 'o',
   'ś': 's', 'ź': 'z', 'ż': 'z',
@@ -48,6 +50,7 @@ class SeriesTitle {
 
   static final _range =
       RegExp(r'\b(19|20)\d\d\s*[-–—]\s*(19|20)\d\d\b');
+  static final _dotted = RegExp(r'\w\s?\.(?=\w)');
   static final _marker = RegExp(
       r'\b(cd|disc|disk|dysk|plyta|volume|vol|czesc|cz|part|pt|teil|tom|nr)'
       r'[\s._:#-]*0*(\d{1,3})\b');
@@ -59,6 +62,9 @@ class SeriesTitle {
   factory SeriesTitle.parse(String title) {
     // Zakres "1982-2006" opisuje cala serie, nie konkretna plyte.
     var s = foldText(title).replaceAll('_', ' ').replaceAll(_range, ' ');
+    // "25.Lat.Listy.Przebojow-1998" — kropki zamiast spacji, a nie "25." jako
+    // numer plyty.
+    if (_dotted.allMatches(s).length >= 3) s = s.replaceAll('.', ' ');
     int? number;
     int? year;
     var isDisc = false;
@@ -122,8 +128,78 @@ class SeriesTitle {
     final na = a.where(_digits.hasMatch).toSet();
     final nb = b.where(_digits.hasMatch).toSet();
     if (na.length != nb.length || !na.containsAll(nb)) return false;
-    final common = a.intersection(b).length;
+    final common =
+        a.where((w) => b.contains(w) || b.any((x) => _typo(w, x))).length;
     return common >= 3 && 2 * common / (a.length + b.length) >= 0.85;
+  }
+
+  /// To samo slowo z literowka albo uciete: "przebow" = "przebojow".
+  static bool _typo(String a, String b) {
+    final shorter = min(a.length, b.length);
+    if (shorter < 5 || _digits.hasMatch(a) || _digits.hasMatch(b)) return false;
+    final limit = shorter >= 7 ? 2 : 1;
+    if ((a.length - b.length).abs() > limit) return false;
+    var prev = [for (var j = 0; j <= b.length; j++) j];
+    for (var i = 1; i <= a.length; i++) {
+      final row = [i];
+      for (var j = 1; j <= b.length; j++) {
+        row.add(min(min(row[j - 1], prev[j]) + 1,
+            prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)));
+      }
+      prev = row;
+    }
+    return prev.last <= limit;
+  }
+
+  static const _seriesWords = {
+    'lat', 'lata', 'lista', 'listy', 'przeboje', 'przebojow', 'przeboj',
+    'hit', 'hits', 'hity', 'hitow', 'skladanka', 'skladanki', 'ballady',
+    'various',
+  };
+
+  bool get _hasSeriesWord => _words(base).any(_seriesWords.contains);
+
+  /// Pole wykonawcy powtarza nazwe skladanki ("25 lat listy przebojow
+  /// Trojki" w obu polach) — to nie jest wykonawca. Zespol z plyta
+  /// zatytulowana tak jak on nie ma w nazwie slow typu "przeboje".
+  static bool artistIsSeries(String artist, String album) {
+    if (artist.trim().isEmpty) return false;
+    final a = SeriesTitle.parse(artist);
+    return a._hasSeriesWord && a.sameSeries(SeriesTitle.parse(album));
+  }
+
+  /// Tytul wyglada na serie skladanek ("25 lat listy przebojow..."), nawet
+  /// gdy jako wykonawca wpisany jest ktos z jednego z utworow.
+  bool get looksLikeSeries {
+    final w = _words(base);
+    return w.length >= 4 && _hasSeriesWord && w.any(_digits.hasMatch);
+  }
+
+  /// Rok plyty z nazw folderow, w ktorych leza jej utwory — tylko gdy
+  /// wszystkie wskazuja ten sam (w jednym albumie moga byc zlepione rozne
+  /// plyty serii).
+  int? yearFromPaths(Iterable<String> paths) {
+    final mine = _words(base);
+    if (mine.length < 3) return null;
+    final years = <int>{};
+    for (final path in paths) {
+      final dirs = path.replaceAll('\\', '/').split('/');
+      int? year;
+      // Od najglebszego folderu; ostatni czlon to nazwa pliku.
+      for (final dir in dirs.take(dirs.length - 1).toList().reversed) {
+        final d = SeriesTitle.parse(dir);
+        final theirs = _words(d.base);
+        if (d.year != null &&
+            mine.every((w) =>
+                theirs.contains(w) || theirs.any((x) => _typo(w, x)))) {
+          year = d.year;
+          break;
+        }
+      }
+      if (year == null) return null;
+      years.add(year);
+    }
+    return years.length == 1 ? years.first : null;
   }
 
   /// Nazwa na tyle charakterystyczna, ze wystarcza bez wykonawcy.

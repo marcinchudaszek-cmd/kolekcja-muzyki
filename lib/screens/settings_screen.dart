@@ -209,6 +209,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       try {
         final coverUrl = await CoverService.fetchCover(
             album.artist, album.title,
+            year: album.year,
+            paths: album.filePaths,
             trackCount: album.tracks.isEmpty ? null : album.tracks.length);
         if (coverUrl != null && coverUrl.isNotEmpty) {
           // await — bez tego zapis leci "w tle", a ewentualny blad nie jest

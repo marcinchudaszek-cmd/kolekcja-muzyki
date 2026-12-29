@@ -606,6 +606,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
 
     try {
       final coverUrl = await CoverService.fetchCover(album.artist, album.title,
+          year: album.year,
+          paths: album.filePaths,
           trackCount: album.tracks.isEmpty ? null : album.tracks.length);
       
       if (!mounted) return;
@@ -626,6 +628,13 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
           SnackBar(
             content: Text(l.coverNotFound),
             backgroundColor: Colors.orange,
+            action: SnackBarAction(
+              label: l.chooseSuggestion,
+              textColor: Colors.black,
+              onPressed: () {
+                if (mounted) _showCoverSuggestions(this.context, db, album);
+              },
+            ),
           ),
         );
       }
@@ -653,6 +662,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
         initialQuery: album.title,
         loadInitial: () => CoverService.fetchSuggestions(
             album.artist, album.title,
+            year: album.year,
+            paths: album.filePaths,
             trackCount: album.tracks.isEmpty ? null : album.tracks.length),
       ),
     );
