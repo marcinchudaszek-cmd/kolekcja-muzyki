@@ -340,6 +340,19 @@ class L {
   String get chooseFolder => _t('Wybierz folder', 'Choose folder', 'Ordner wählen');
   String foundAlbums(int count) =>
       _t('Znaleziono $count albumów', 'Found $count albums', '$count Alben gefunden');
+  String foundNew(int albums, int tracks) => _t(
+      'Nowe: $tracks utworów w $albums albumach',
+      'New: $tracks tracks in $albums albums',
+      'Neu: $tracks Titel in $albums Alben');
+  String newOfTotal(int fresh, int total) => fresh >= total
+      ? _t('nowy album, utworów: $total', 'new album, tracks: $total',
+          'neues Album, Titel: $total')
+      : _t('nowe utwory: $fresh z $total', 'new tracks: $fresh of $total',
+          'neue Titel: $fresh von $total');
+  String get alreadyInCollection =>
+      _t('już w kolekcji', 'already in collection', 'schon in der Sammlung');
+  String get showAlreadyAdded => _t('Pokaż też już dodane',
+      'Show already added too', 'Auch bereits hinzugefügte zeigen');
   String get noAccessTitle =>
       _t('Brak dostępu do plików', 'No file access', 'Kein Dateizugriff');
   String get noAccessDesc => _t('Aplikacja potrzebuje dostępu do\nplików muzycznych na urządzeniu',

@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../l10n/app_localizations.dart';
 import '../models/album.dart';
 import '../services/database_service.dart';
+import '../services/new_music.dart';
 import '../services/cover_service.dart';
 import '../services/web_blob_stub.dart'
     if (dart.library.html) '../services/web_blob_html.dart';
@@ -298,7 +299,7 @@ class _ScanFolderScreenState extends State<ScanFolderScreen> {
       final tracks = <Track>[];
       for (final t in (albumData['tracks'] as List)) {
         final path = t['path'] as String;
-        final key = path.toLowerCase().replaceAll('\\', '/').trim();
+        final key = normalizePath(path) ?? path;
         if (existingPaths.contains(key)) {
           skippedTracks++;
           continue;

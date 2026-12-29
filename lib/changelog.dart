@@ -3,6 +3,23 @@ import 'update/update_prompt.dart';
 /// Lista nowości w okienku „Co nowego” po aktualizacji.
 /// Przy każdym wydaniu dopisz wpis NA POCZĄTKU (wersja = kAppVersion / `version:` z pubspec.yaml).
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(version: '1.13.0', items: {
+    'pl': [
+      'Skanowanie muzyki pokazuje tylko to, czego nie ma jeszcze w kolekcji — nowe albumy i nowe utwory',
+      'Przełącznik „Pokaż też już dodane”, gdy chcesz zobaczyć wszystko',
+      'Utwory przeniesione w inne miejsce telefonu albo na kartę odnajdują się przy skanowaniu',
+    ],
+    'en': [
+      'Music scan shows only what is not in your collection yet — new albums and new tracks',
+      '"Show already added too" switch when you want to see everything',
+      'Tracks moved elsewhere on the phone or to the card are found again when scanning',
+    ],
+    'de': [
+      'Der Musik-Scan zeigt nur, was noch nicht in der Sammlung ist — neue Alben und Titel',
+      'Schalter „Auch bereits hinzugefügte zeigen“ für die komplette Liste',
+      'Verschobene Titel (z. B. auf die Speicherkarte) werden beim Scannen wiedergefunden',
+    ],
+  }),
   ChangelogEntry(version: '1.12.1', items: {
     'pl': [
       'Okładki serii działają także wtedy, gdy nazwa serii jest wpisana jako wykonawca',

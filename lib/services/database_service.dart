@@ -3,6 +3,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../models/album.dart';
+import 'new_music.dart';
 
 class DatabaseService extends ChangeNotifier {
   final Random _random = Random();
@@ -154,9 +155,22 @@ class DatabaseService extends ChangeNotifier {
     return paths;
   }
 
-  static String? _normalizePath(String? path) {
-    if (path == null || path.isEmpty) return null;
-    return path.toLowerCase().replaceAll('\\', '/').trim();
+  static String? _normalizePath(String? path) => normalizePath(path);
+
+  /// Utwory, ktorych plik zmienil miejsce, dostaja nowa sciezke.
+  Future<void> relinkTracks(Map<Track, String> moved) async {
+    if (moved.isEmpty) return;
+    for (final album in List<Album>.from(_albums)) {
+      var changed = false;
+      for (final t in album.tracks) {
+        final path = moved[t];
+        if (path == null) continue;
+        t.filePath = path;
+        changed = true;
+      }
+      if (changed) await _albumsBox.put(album.id, album);
+    }
+    _loadAlbums();
   }
 
   /// Znajdz istniejacy album po artyscie i tytule (bez wielkosci liter).

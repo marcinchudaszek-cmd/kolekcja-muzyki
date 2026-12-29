@@ -5,6 +5,7 @@ import 'package:mediastore_resolver/mediastore_resolver.dart';
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../models/album.dart';
+import 'new_music.dart';
 import 'audio_player_handler.dart';
 
 /// Fasada nad [AudioPlayerHandler] zachowujaca dotychczasowe API uzywane przez
@@ -121,6 +122,17 @@ class AudioService extends ChangeNotifier {
       ignoreCase: true,
     );
   }
+
+  /// Wszystkie pliki audio z telefonu — do porownania z kolekcja.
+  Future<List<DeviceSong>> deviceSongs() async => [
+        for (final s in await _audioQuery.querySongs(uriType: UriType.EXTERNAL))
+          DeviceSong(
+            path: s.data,
+            title: s.title,
+            albumId: s.albumId,
+            durationSeconds: (s.duration ?? 0) ~/ 1000,
+          ),
+      ];
 
   Future<List<SongModel>> getSongsFromAlbum(int albumId) async {
     return await _audioQuery.queryAudiosFrom(

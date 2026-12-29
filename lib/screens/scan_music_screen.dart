@@ -5,6 +5,7 @@ import '../l10n/app_localizations.dart';
 import '../models/album.dart';
 import '../services/audio_service.dart';
 import '../services/database_service.dart';
+import '../services/new_music.dart';
 
 class ScanMusicScreen extends StatefulWidget {
   /// Gdy true, ekran startuje w trybie wyszukiwania: albumy nie sa
@@ -28,15 +29,25 @@ class _ScanMusicScreenState extends State<ScanMusicScreen> {
   int _totalCount = 0;
   String _searchQuery = '';
 
+  /// Album z telefonu (id) -> liczba utworow, ktorych nie ma w kolekcji.
+  Map<int, int> _newByAlbum = {};
+
+  /// Pokazuj tez albumy, ktore w calosci sa juz w kolekcji.
+  bool _showAll = false;
+
+  bool _isNew(AlbumModel a) => (_newByAlbum[a.id] ?? 0) > 0;
+
   /// Albumy widoczne na liscie po uwzglednieniu wyszukiwarki.
   List<AlbumModel> get _visibleAlbums {
     final q = _searchQuery.trim().toLowerCase();
     if (q.isEmpty) {
       // W trybie wyszukiwania nie renderuj calej biblioteki dopoki nic nie
       // wpisano — to wlasnie oszczedza czas przy tysiacach albumow.
-      return widget.searchMode ? const [] : _foundAlbums;
+      if (widget.searchMode) return const [];
+      return _showAll ? _foundAlbums : _foundAlbums.where(_isNew).toList();
     }
     return _foundAlbums.where((a) {
+      if (!widget.searchMode && !_showAll && !_isNew(a)) return false;
       final title = a.album.toLowerCase();
       final artist = (a.artist ?? '').toLowerCase();
       return title.contains(q) || artist.contains(q);
@@ -75,16 +86,27 @@ class _ScanMusicScreenState extends State<ScanMusicScreen> {
 
       // Skanuj albumy
       final albums = await audio.scanAlbums();
+      final songs = await audio.deviceSongs();
+      if (!mounted) return;
+      final db = Provider.of<DatabaseService>(context, listen: false);
+      final diff = MusicDiff.compare(db.allAlbums, songs);
+      // Przeniesione pliki to nie nowosci — kolekcja dostaje nowe miejsce.
+      await db.relinkTracks(diff.moved);
+      if (!mounted) return;
+      final fresh = albums.where((a) => (diff.newByAlbum[a.id] ?? 0) > 0);
 
       setState(() {
+        _newByAlbum = diff.newByAlbum;
         _totalCount = albums.length;
         _foundAlbums = albums;
         // W trybie wyszukiwania zaczynamy bez zaznaczen — uzytkownik wybiera
-        // pojedyncze albumy. W zwyklym skanie domyslnie zaznacz wszystkie.
+        // pojedyncze albumy. W zwyklym skanie domyslnie zaznacz nowe.
         _selectedAlbums =
-            widget.searchMode ? {} : Set.from(albums.map((a) => a.id));
+            widget.searchMode ? {} : Set.from(fresh.map((a) => a.id));
         _isScanning = false;
-        _status = l.foundAlbums(albums.length);
+        _status = widget.searchMode
+            ? l.foundAlbums(albums.length)
+            : l.foundNew(fresh.length, diff.newTracks);
       });
     } catch (e) {
       setState(() {
@@ -135,7 +157,7 @@ class _ScanMusicScreenState extends State<ScanMusicScreen> {
         // Odsiej utwory, ktorych pliki juz sa w kolekcji (gdziekolwiek).
         final fresh = <Track>[];
         for (final t in album.tracks) {
-          final key = t.filePath?.toLowerCase().replaceAll('\\', '/').trim();
+          final key = normalizePath(t.filePath);
           if (key == null || key.isEmpty) continue;
           if (existingPaths.contains(key)) {
             skippedTracks++;
@@ -350,6 +372,26 @@ class _ScanMusicScreenState extends State<ScanMusicScreen> {
           ),
         ),
 
+        if (!widget.searchMode)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FilterChip(
+                label: Text(l.showAlreadyAdded),
+                selected: _showAll,
+                onSelected: (v) => setState(() {
+                  _showAll = v;
+                  // Ukryte albumy nie moga zostac po cichu zaznaczone.
+                  if (!v) {
+                    _selectedAlbums
+                        .removeWhere((id) => (_newByAlbum[id] ?? 0) == 0);
+                  }
+                }),
+              ),
+            ),
+          ),
+
         // Lista (lub podpowiedz, gdy brak wynikow)
         Expanded(
           child: visible.isEmpty
@@ -358,7 +400,7 @@ class _ScanMusicScreenState extends State<ScanMusicScreen> {
                     padding: const EdgeInsets.all(32),
                     child: Text(
                       _searchQuery.trim().isEmpty
-                          ? l.typeToSearch
+                          ? (widget.searchMode ? l.typeToSearch : l.nothingNew)
                           : l.searchNoResults(_searchQuery.trim()),
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.grey[400], fontSize: 16),
@@ -394,8 +436,9 @@ class _ScanMusicScreenState extends State<ScanMusicScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 subtitle: Text(
-                  album.artist ?? l.unknownArtist,
-                  maxLines: 1,
+                  '${album.artist ?? l.unknownArtist} · '
+                  '${_isNew(album) ? l.newOfTotal(_newByAlbum[album.id]!, album.numOfSongs) : l.alreadyInCollection}',
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: Colors.grey[400]),
                 ),
